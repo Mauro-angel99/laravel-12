@@ -273,6 +273,9 @@ Route::middleware('auth')->group(function () {
     Route::put('/api/file-path-settings/formatting', [FilePathSettingController::class, 'updateFormatting'])
         ->name('file-path-settings.update-formatting');
 
+    Route::put('/api/file-path-settings/menu-link', [FilePathSettingController::class, 'updateMenuLink'])
+        ->name('file-path-settings.update-menu-link');
+
     // Work Phase Images routes
     Route::get('/api/work-phase-images', [WorkPhaseImageController::class, 'index'])
         ->name('work-phase-images.index');
@@ -283,6 +286,9 @@ Route::middleware('auth')->group(function () {
         ->name('work-phase-pdf.check');
     Route::get('/api/work-phase-pdf', [WorkPhasePdfController::class, 'show'])
         ->name('work-phase-pdf.show');
+
+    Route::get('/work-phase-images/{workPhaseImage}/file', [WorkPhaseImageController::class, 'file'])
+        ->name('work-phase-images.file');
 
     Route::post('/api/work-phase-images', [WorkPhaseImageController::class, 'store'])
         ->name('work-phase-images.store');

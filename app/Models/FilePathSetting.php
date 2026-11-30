@@ -13,6 +13,8 @@ class FilePathSetting extends Model
         'opart_remove_after',
         'heat_search',
         'heat_replace',
+        'menu_link_name',
+        'menu_link_url',
     ];
 
     protected $casts = [

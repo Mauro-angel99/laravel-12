@@ -39,7 +39,9 @@ class WorkPhaseImage extends Model
      */
     public function getUrlAttribute(): string
     {
-        return Storage::url($this->file_path);
+        // URL relativo servito da Laravel: non dipende da APP_URL ne dal symlink
+        // public/storage, che in Docker spesso mancano o puntano all'host sbagliato.
+        return route('work-phase-images.file', $this, absolute: false);
     }
 
     /**

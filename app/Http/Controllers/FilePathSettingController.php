@@ -31,6 +31,8 @@ class FilePathSettingController extends Controller
                 'opart_remove_after' => null,
                 'heat_search' => null,
                 'heat_replace' => null,
+                'menu_link_name' => null,
+                'menu_link_url' => null,
             ]);
         } catch (\Exception $e) {
             Log::error('File path settings fetch error', ['error' => $e->getMessage()]);
@@ -121,6 +123,46 @@ class FilePathSettingController extends Controller
 
             return response()->json([
                 'error' => 'Errore durante l\'aggiornamento della formattazione'
+            ], 500);
+        }
+    }
+
+    /**
+     * Update the custom sidebar menu link (name + URL).
+     */
+    public function updateMenuLink(Request $request): JsonResponse
+    {
+        abort_unless($request->user()?->hasRole('admin'), 403);
+
+        $validated = $request->validate([
+            'menu_link_name' => ['nullable', 'string', 'max:100', 'required_with:menu_link_url'],
+            'menu_link_url'  => ['nullable', 'url:http,https', 'max:500', 'required_with:menu_link_name'],
+        ], [
+            'menu_link_name.required_with' => 'Inserisci il nome del link',
+            'menu_link_url.required_with' => "Inserisci l'URL del link",
+            'menu_link_url.url' => "L'URL deve iniziare con http:// o https://",
+        ]);
+
+        try {
+            $setting = FilePathSetting::first();
+
+            if (!$setting) {
+                $setting = FilePathSetting::create($validated);
+            } else {
+                $setting->update($validated);
+            }
+
+            $this->auditLogger->logSecurity('Menu link settings updated', ['settings' => $validated]);
+
+            return response()->json([
+                'message' => 'Link menù aggiornato con successo',
+                'data' => $setting,
+            ]);
+        } catch (\Exception $e) {
+            Log::error('Menu link settings update failed', ['error' => $e->getMessage()]);
+
+            return response()->json([
+                'error' => "Errore durante l'aggiornamento del link menù"
             ], 500);
         }
     }

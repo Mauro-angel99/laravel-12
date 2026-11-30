@@ -147,4 +147,18 @@ class WorkPhaseImageController extends Controller
             ], 500);
         }
     }
+
+    /**
+     * Restituisce il file dell'immagine dal disco 'public'.
+     */
+    public function file(WorkPhaseImage $workPhaseImage)
+    {
+        $disk = Storage::disk('public');
+
+        abort_unless($disk->exists($workPhaseImage->file_path), 404);
+
+        return $disk->response($workPhaseImage->file_path, $workPhaseImage->file_name, [
+            'Cache-Control' => 'private, max-age=86400',
+        ], 'inline');
+    }
 }

@@ -26,6 +26,8 @@ interface FilePathSettings {
     opart_remove_after: number | null;
     heat_search: string | null;
     heat_replace: string | null;
+    menu_link_name: string | null;
+    menu_link_url: string | null;
 }
 
 interface Permission {
@@ -46,8 +48,11 @@ const filePathSettings = ref<FilePathSettings>({
     opart_remove_after: null,
     heat_search: null,
     heat_replace: null,
+    menu_link_name: null,
+    menu_link_url: null,
 });
 const savingFilePaths = ref(false);
+const savingMenuLink = ref(false);
 const savingFormatting = ref(false);
 
 // --- Aggiornamento applicazione ---
@@ -95,6 +100,8 @@ const fetchFilePathSettings = async (): Promise<void> => {
             opart_remove_after: res.data?.opart_remove_after ?? null,
             heat_search: res.data?.heat_search ?? null,
             heat_replace: res.data?.heat_replace ?? null,
+            menu_link_name: res.data?.menu_link_name ?? null,
+            menu_link_url: res.data?.menu_link_url ?? null,
         };
     } catch (error) {
         console.error(error);
@@ -223,6 +230,25 @@ const saveFormattingSettings = async (): Promise<void> => {
         showError(errorMessage);
     } finally {
         savingFormatting.value = false;
+    }
+};
+
+const saveMenuLinkSettings = async (): Promise<void> => {
+    savingMenuLink.value = true;
+    try {
+        // Stringhe vuote -> null: con entrambi i campi vuoti la voce sparisce dal menù.
+        const res = await axios.put('/api/file-path-settings/menu-link', {
+            menu_link_name: filePathSettings.value.menu_link_name?.trim() || null,
+            menu_link_url: filePathSettings.value.menu_link_url?.trim() || null,
+        });
+        showSuccess(res.data.message || 'Link menù aggiornato');
+        // La sidebar è renderizzata lato server: ricarico per mostrare la voce aggiornata.
+        setTimeout(() => window.location.reload(), 800);
+    } catch (error: any) {
+        const errorMessage = error.response?.data?.message || 'Errore durante il salvataggio del link';
+        showError(errorMessage);
+    } finally {
+        savingMenuLink.value = false;
     }
 };
 
@@ -377,6 +403,56 @@ onMounted(() => {
 </script>
 
 <template>
+  <!-- Blocco Link Menù -->
+  <div class="bg-white shadow rounded-lg p-3 mb-6">
+    <div class="mb-3">
+      <h3 class="text-lg font-medium leading-6 text-gray-900">
+        Link Menù
+      </h3>
+      <p class="mt-1 text-xs text-gray-500">
+        Se compilati, nel menù laterale compare una voce che apre questo indirizzo in una nuova scheda. Lascia entrambi i campi vuoti per nasconderla.
+      </p>
+    </div>
+
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+      <div>
+        <label class="block text-xs font-bold uppercase tracking-wider text-gray-700 mb-1">
+          Nome link
+        </label>
+        <input
+          v-model="filePathSettings.menu_link_name"
+          type="text"
+          maxlength="100"
+          placeholder="es. Portale aziendale"
+          class="w-full px-3 py-2 text-xs border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-copam-blue focus:border-copam-blue"
+        />
+      </div>
+      <div>
+        <label class="block text-xs font-bold uppercase tracking-wider text-gray-700 mb-1">
+          URL
+        </label>
+        <input
+          v-model="filePathSettings.menu_link_url"
+          type="url"
+          maxlength="500"
+          placeholder="https://..."
+          class="w-full px-3 py-2 text-xs border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-copam-blue focus:border-copam-blue"
+        />
+      </div>
+    </div>
+
+    <div class="mt-4 flex justify-end">
+      <button
+        type="button"
+        @click.stop="saveMenuLinkSettings"
+        :disabled="savingMenuLink"
+        class="px-4 py-2 bg-copam-blue text-white text-sm font-medium rounded-md hover:bg-copam-blue/90 focus:outline-none focus:ring-2 focus:ring-copam-blue disabled:opacity-60 disabled:cursor-not-allowed"
+      >
+        {{ savingMenuLink ? 'Salvataggio...' : 'Salva Link' }}
+      </button>
+    </div>
+  </div>
+
   <div class="bg-white shadow rounded-lg p-3">
     <!-- Header con bottone Aggiungi -->
     <div class="mb-3 flex justify-between items-center">

@@ -3,6 +3,12 @@
 @php
     // Comunicazioni assegnate all'utente e non ancora lette (valore iniziale del badge nel menu, poi aggiornato via polling)
     $unreadCommunications = Auth::user()->receivedCommunications()->wherePivotNull('read_at')->count();
+
+    // Voce di menu personalizzata (Impostazioni > Generali): mostrata solo se nome e URL sono entrambi presenti.
+    $menuSetting = \App\Models\FilePathSetting::first();
+    $menuLink = ($menuSetting?->menu_link_name && $menuSetting?->menu_link_url)
+        ? ['label' => $menuSetting->menu_link_name, 'url' => $menuSetting->menu_link_url]
+        : null;
 @endphp
 
 {{--
@@ -17,7 +23,7 @@
 
     {{-- Sidebar fissa: fuori dal flusso, il contenuto le lascia spazio col padding. --}}
     <aside class="fixed inset-y-0 left-0 z-40 hidden w-64 border-r border-gray-200 lg:block print:!hidden">
-        @include('layouts.sidebar', ['unreadCommunications' => $unreadCommunications])
+        @include('layouts.sidebar', ['unreadCommunications' => $unreadCommunications, 'menuLink' => $menuLink])
     </aside>
 
     {{-- x-show invece di classi alternate: con :class le classi statiche restano, e un
@@ -36,7 +42,7 @@
         x-transition:leave="transition-transform duration-200 ease-out motion-reduce:transition-none"
         x-transition:leave-start="translate-x-0" x-transition:leave-end="-translate-x-full"
         class="fixed inset-y-0 left-0 z-[45] w-64 border-r border-gray-200 bg-white shadow-xl lg:hidden print:!hidden">
-        @include('layouts.sidebar', ['unreadCommunications' => $unreadCommunications])
+        @include('layouts.sidebar', ['unreadCommunications' => $unreadCommunications, 'menuLink' => $menuLink])
     </aside>
 
     <div class="lg:pl-64">
