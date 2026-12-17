@@ -1,6 +1,7 @@
 <script setup>
 import { ref, onMounted, watch } from 'vue'
 import axios from 'axios'
+import * as XLSX from 'xlsx'
 
 const items = ref([])
 const loading = ref(false)
@@ -19,7 +20,7 @@ const searchQuery = ref('')
 // --- Modal aggiungi merce ---
 const showAddModal = ref(false)
 const isSaving = ref(false)
-const addForm = ref({ pending: false, heat: '', pending_code: '', position: '', product_code: '', production_order: '', format: '' })
+const addForm = ref({ pending: false, heat: '', quantity: null, pending_code: '', position: '', product_code: '', production_order: '', format: '' })
 const isLoadingHeat = ref(false)
 const filterPending = ref(false)
 
@@ -52,6 +53,64 @@ const fetchItems = async (page = 1) => {
 
 const handleSearch = () => fetchItems(1)
 
+// --- Esportazione XLSX ---
+const exportLoading = ref(false)
+
+const exportExcel = async () => {
+  exportLoading.value = true
+  try {
+    const res = await axios.get('/api/sheets/export', {
+      params: { search: searchQuery.value, pending: filterPending.value ? 1 : 0 },
+    })
+    const records = res.data.data
+    if (!records.length) return
+
+    const columns = [
+      { label: 'Codice Merce',  fmt: (r) => r.product_code ?? '' },
+      { label: 'Colata',        fmt: (r) => r.heat ?? '' },
+      { label: 'Quantità',      fmt: (r) => r.quantity ?? '' },
+      { label: 'Posizione',     fmt: (r) => r.position ?? '' },
+      { label: 'Ord. Prod.',    fmt: (r) => r.production_order ?? '' },
+      { label: 'Formato',       fmt: (r) => r.format ?? '' },
+      { label: 'In Attesa',     fmt: (r) => (r.pending ? 'Sì' : 'No') },
+      { label: 'Codice Attesa', fmt: (r) => r.pending_code ?? '' },
+      { label: 'Iniziato',      fmt: (r) => (r.started ? 'Sì' : 'No') },
+    ]
+
+    const rows = records.map(r => {
+      const obj = {}
+      columns.forEach(c => { obj[c.label] = c.fmt(r) })
+      return obj
+    })
+
+    const ws = XLSX.utils.json_to_sheet(rows, { header: columns.map(c => c.label) })
+
+    ws['!cols'] = columns.map(c => {
+      const maxLen = Math.max(c.label.length, ...records.map(r => String(c.fmt(r) ?? '').length))
+      return { wch: Math.min(maxLen + 2, 60) }
+    })
+
+    const headerStyle = {
+      font: { bold: true, color: { rgb: 'FFFFFF' } },
+      fill: { fgColor: { rgb: '1E3A5F' } },
+      alignment: { horizontal: 'center', vertical: 'center' },
+      border: { bottom: { style: 'thin', color: { rgb: 'CCCCCC' } }, right: { style: 'thin', color: { rgb: 'CCCCCC' } } },
+    }
+    columns.forEach((_, i) => {
+      const cellRef = XLSX.utils.encode_cell({ r: 0, c: i })
+      if (ws[cellRef]) ws[cellRef].s = headerStyle
+    })
+
+    const wb = XLSX.utils.book_new()
+    XLSX.utils.book_append_sheet(wb, ws, 'Lamiere')
+    XLSX.writeFile(wb, `lamiere_${new Date().toISOString().slice(0, 10)}.xlsx`)
+  } catch {
+    showMessageModal('error', 'Errore', 'Errore durante l\'esportazione.')
+  } finally {
+    exportLoading.value = false
+  }
+}
+
 const goToPage = (page) => {
   if (page >= 1 && page <= pagination.value.last_page) fetchItems(page)
 }
@@ -60,7 +119,7 @@ const goToPage = (page) => {
 const showEditModal = ref(false)
 const showDeleteModal = ref(false)
 const editingItem = ref(null)
-const editForm = ref({ pending: false, pending_code: '', heat: '', product_code: '', position: '', production_order: '', format: '', started: false })
+const editForm = ref({ pending: false, pending_code: '', heat: '', quantity: null, product_code: '', position: '', production_order: '', format: '', started: false })
 
 const openEditModal = (item) => {
   editingItem.value = item
@@ -68,6 +127,7 @@ const openEditModal = (item) => {
     pending: item.pending ?? false,
     pending_code: item.pending_code || '',
     heat: item.heat || '',
+    quantity: item.quantity ?? null,
     product_code: item.product_code || '',
     position: item.position || '',
     production_order: item.production_order || '',
@@ -116,7 +176,7 @@ const deleteItem = async () => {
 
 // --- Aggiungi merce ---
 const openAddModal = () => {
-  addForm.value = { pending: false, heat: '', pending_code: '', position: '', product_code: '', production_order: '', format: '' }
+  addForm.value = { pending: false, heat: '', quantity: null, pending_code: '', position: '', product_code: '', production_order: '', format: '' }
   showAddModal.value = true
 }
 
@@ -194,6 +254,22 @@ watch(() => addForm.value.heat, (v) => { clearTimeout(heatLookupTimer); heatLook
           <span class="text-sm text-gray-700 font-medium">In Attesa</span>
         </label>
 
+        <button
+          @click="exportExcel"
+          :disabled="exportLoading || pagination.total === 0"
+          class="hidden sm:inline-flex items-center gap-2 px-5 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-semibold shadow transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+        >
+          <svg v-if="exportLoading" class="animate-spin h-4 w-4" viewBox="0 0 24 24">
+            <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" fill="none"></circle>
+            <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+          </svg>
+          <svg v-else class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 10v6m0 0l-3-3m3 3l3-3M3 17V7a2 2 0 012-2h6l2 2h6a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2z" />
+          </svg>
+          {{ exportLoading ? 'Esportazione...' : 'Esporta XLSX' }}
+          <span v-if="!exportLoading && pagination.total > 0" class="bg-emerald-900 text-white text-xs rounded-full px-1.5 py-0.5">{{ pagination.total }}</span>
+        </button>
+
         <div class="sm:ml-auto sm:max-w-md w-full">
           <div class="relative">
             <svg class="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400"
@@ -226,6 +302,9 @@ watch(() => addForm.value.heat, (v) => { clearTimeout(heatLookupTimer); heatLook
               <th class="px-4 py-2.5 text-left font-semibold uppercase tracking-wider text-xs border-r border-blue-400/40">
                 Formato
               </th>
+              <th class="px-4 py-2.5 text-right font-semibold uppercase tracking-wider text-xs border-r border-blue-400/40">
+                Quantità
+              </th>
               <th class="px-4 py-2.5 text-left font-semibold uppercase tracking-wider text-xs">
                 Iniziato
               </th>
@@ -234,7 +313,7 @@ watch(() => addForm.value.heat, (v) => { clearTimeout(heatLookupTimer); heatLook
           <tbody class="divide-y divide-gray-100">
             <!-- Loading -->
             <tr v-if="loading">
-              <td colspan="4" class="px-4 py-10 text-center text-gray-400">
+              <td colspan="5" class="px-4 py-10 text-center text-gray-400">
                 <svg class="animate-spin h-6 w-6 text-copam-blue mx-auto mb-2" fill="none" viewBox="0 0 24 24">
                   <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/>
                   <path class="opacity-75" fill="currentColor"
@@ -245,7 +324,7 @@ watch(() => addForm.value.heat, (v) => { clearTimeout(heatLookupTimer); heatLook
             </tr>
             <!-- Nessun risultato -->
             <tr v-else-if="!items.length">
-              <td colspan="4" class="px-4 py-16 text-center text-gray-400 text-sm">
+              <td colspan="5" class="px-4 py-16 text-center text-gray-400 text-sm">
                 Nessuna merce trovata.
               </td>
             </tr>
@@ -268,6 +347,9 @@ watch(() => addForm.value.heat, (v) => { clearTimeout(heatLookupTimer); heatLook
               </td>
               <td class="px-4 py-2.5 text-gray-600 border-r border-gray-100">
                 {{ item.format || '&mdash;' }}
+              </td>
+              <td class="px-4 py-2.5 text-right tabular-nums text-gray-600 border-r border-gray-100">
+                {{ item.quantity ?? '&mdash;' }}
               </td>
               <td class="px-4 py-2.5">
                 <span v-if="item.started" class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-green-100 text-green-700">Sì</span>
@@ -352,6 +434,11 @@ watch(() => addForm.value.heat, (v) => { clearTimeout(heatLookupTimer); heatLook
               </div>
             </div>
             <div>
+              <label class="block text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1">Quantità</label>
+              <input v-model.number="addForm.quantity" type="number" min="0" step="1"
+                class="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-copam-blue focus:border-copam-blue"/>
+            </div>
+            <div>
               <label class="block text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1">Codice Attesa</label>
               <input v-model="addForm.pending_code" type="text" :disabled="!addForm.pending"
                 class="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-copam-blue focus:border-copam-blue disabled:bg-gray-100 disabled:cursor-not-allowed"/>
@@ -428,6 +515,11 @@ watch(() => addForm.value.heat, (v) => { clearTimeout(heatLookupTimer); heatLook
                   <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8z"/>
                 </svg>
               </div>
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1">Quantità</label>
+              <input v-model.number="editForm.quantity" type="number" min="0" step="1"
+                class="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-copam-blue focus:border-copam-blue"/>
             </div>
             <div>
               <label class="block text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1">Codice Attesa</label>

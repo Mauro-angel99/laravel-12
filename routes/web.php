@@ -230,6 +230,10 @@ Route::middleware('auth')->group(function () {
     Route::get('/api/sheets', [SheetsController::class, 'list'])
         ->name('sheets.list');
 
+    // API per esportare tutte le merci filtrate (senza paginazione)
+    Route::get('/api/sheets/export', [SheetsController::class, 'export'])
+        ->name('sheets.export');
+
     Route::post('/api/sheets', [SheetsController::class, 'store'])
         ->name('sheets.store');
 

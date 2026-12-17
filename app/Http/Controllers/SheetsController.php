@@ -22,19 +22,7 @@ class SheetsController extends Controller
         $perPage = 20;
         $offset = ($page - 1) * $perPage;
 
-        $search = $request->input('search');
-        $pending = $request->input('pending');
-
-        $query = Warehouse::with('warehousePosition:id,warehouse_position')
-            ->select('warehouses.*');
-
-        if ($pending !== null) {
-            $query->where('pending', (bool) $pending);
-        }
-
-        if (!empty($search)) {
-            $query->where('product_code', 'like', '%' . $search . '%');
-        }
+        $query = $this->filteredQuery($request);
 
         $total = $query->count();
 
@@ -43,19 +31,7 @@ class SheetsController extends Controller
             ->offset($offset)
             ->limit($perPage)
             ->get()
-            ->map(function ($item) {
-                return [
-                    'id'               => $item->id,
-                    'heat'             => $item->heat,
-                    'product_code'     => $item->product_code,
-                    'position'         => $item->warehousePosition?->warehouse_position,
-                    'production_order' => $item->production_order,
-                    'format'           => $item->format,
-                    'started'          => (bool) $item->started,
-                    'pending'          => (bool) $item->pending,
-                    'pending_code'     => $item->pending_code,
-                ];
-            });
+            ->map(fn ($item) => $this->mapItem($item));
 
         return response()->json([
             'data' => $items,
@@ -70,6 +46,52 @@ class SheetsController extends Controller
         ]);
     }
 
+    // API: esporta tutte le merci filtrate (senza paginazione) per XLSX
+    public function export(Request $request)
+    {
+        $items = $this->filteredQuery($request)
+            ->orderBy('product_code')
+            ->get()
+            ->map(fn ($item) => $this->mapItem($item));
+
+        return response()->json(['data' => $items]);
+    }
+
+    private function filteredQuery(Request $request)
+    {
+        $search = $request->input('search');
+        $pending = $request->input('pending');
+
+        $query = Warehouse::with('warehousePosition:id,warehouse_position,quantity')
+            ->select('warehouses.*');
+
+        if ($pending !== null) {
+            $query->where('pending', (bool) $pending);
+        }
+
+        if (!empty($search)) {
+            $query->where('product_code', 'like', '%' . $search . '%');
+        }
+
+        return $query;
+    }
+
+    private function mapItem(Warehouse $item): array
+    {
+        return [
+            'id'               => $item->id,
+            'heat'             => $item->heat,
+            'quantity'         => $item->warehousePosition?->quantity,
+            'product_code'     => $item->product_code,
+            'position'         => $item->warehousePosition?->warehouse_position,
+            'production_order' => $item->production_order,
+            'format'           => $item->format,
+            'started'          => (bool) $item->started,
+            'pending'          => (bool) $item->pending,
+            'pending_code'     => $item->pending_code,
+        ];
+    }
+
     // API: aggiungi merce (lamiera)
     public function store(Request $request)
     {
@@ -77,6 +99,7 @@ class SheetsController extends Controller
             'pending'          => 'boolean',
             'pending_code'     => 'nullable|string|max:50',
             'heat'             => 'nullable|string|max:100',
+            'quantity'         => 'nullable|integer|min:0',
             'product_code'     => 'nullable|string|max:50',
             'position'         => 'nullable|string|max:50',
             'production_order' => 'nullable|string|max:50',
@@ -98,8 +121,13 @@ class SheetsController extends Controller
         }
 
         $position = WarehousePosition::firstOrCreate(
-            ['warehouse_position' => $validated['position']]
+            ['warehouse_position' => $validated['position']],
+            ['quantity' => $validated['quantity'] ?? null]
         );
+
+        if (!$position->wasRecentlyCreated && isset($validated['quantity'])) {
+            $position->increment('quantity', $validated['quantity']);
+        }
 
         $item = Warehouse::create([
             'warehouse_position_id' => $position->id,
@@ -136,6 +164,7 @@ class SheetsController extends Controller
             'pending'          => 'boolean',
             'pending_code'     => 'nullable|string|max:50',
             'heat'             => 'nullable|string|max:100',
+            'quantity'         => 'sometimes|nullable|integer|min:0',
             'product_code'     => 'nullable|string|max:50',
             'position'         => 'required|string|max:50',
             'production_order' => 'nullable|string|max:50',
@@ -155,6 +184,10 @@ class SheetsController extends Controller
             $position = WarehousePosition::firstOrCreate(
                 ['warehouse_position' => $validated['position']]
             );
+
+            if (array_key_exists('quantity', $validated)) {
+                $position->update(['quantity' => $validated['quantity']]);
+            }
 
             $item->update([
                 'warehouse_position_id' => $position->id,
