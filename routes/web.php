@@ -182,6 +182,10 @@ Route::middleware('auth')->group(function () {
     Route::get('/api/warehouse', [WarehouseController::class, 'list'])
         ->name('warehouse.list');
 
+    // API per esportare tutte le posizioni filtrate (senza paginazione)
+    Route::get('/api/warehouse/export', [WarehouseController::class, 'export'])
+        ->name('warehouse.export');
+
     // API per ottenere i prodotti di una posizione
     Route::get('/api/warehouse/positions/{position}/products', [WarehouseController::class, 'getPositionProducts'])
         ->name('warehouse.position.products');

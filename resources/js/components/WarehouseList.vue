@@ -1,6 +1,7 @@
 <script setup>
 import { ref, onMounted, nextTick, computed, watch } from 'vue'
 import axios from 'axios'
+import * as XLSX from 'xlsx'
 
 const positions = ref([])
 const loading = ref(false)
@@ -51,7 +52,7 @@ const newPositionForm = ref({ name: '', quantity: null, pending: false, producti
 const productionOrderRefs = ref([])
 const showProductsModal = ref(false)
 const showAddMerceInPositionModal = ref(false)
-const addMerceInPositionForm = ref({ heat: '', product_code: '', production_order: '', product_description: '', notes: '', format: '', pending: false, pending_code: '' })
+const addMerceInPositionForm = ref({ heat: '', quantity: null, product_code: '', production_order: '', product_description: '', notes: '', format: '', pending: false, pending_code: '' })
 const showEditModal = ref(false)
 const showDeleteModal = ref(false)
 const showDeletePositionModal = ref(false)
@@ -66,6 +67,7 @@ const isSaving = ref(false)
 const formData = ref({
   warehouse_position: '',
   heat: '',
+  quantity: null,
   product_code: '',
   production_order: '',
   product_description: '',
@@ -122,6 +124,60 @@ const handleSearch = () => {
   fetchPositions(1)
 }
 
+// --- Esportazione XLSX ---
+const exportLoading = ref(false)
+
+const exportExcel = async () => {
+  exportLoading.value = true
+  try {
+    const res = await axios.get('/api/warehouse/export', {
+      params: { search: searchQuery.value, pending: filterPending.value ? 1 : 0 },
+    })
+    const records = res.data.data
+    if (!records.length) return
+
+    const joinField = (r, key) => (r.warehouses || []).map(w => w[key]).filter(Boolean).join(' | ')
+    const columns = [
+      { label: 'Posizione',    fmt: (r) => r.warehouse_position ?? '' },
+      { label: 'Ord. Prod.',   fmt: (r) => joinField(r, 'production_order') },
+      { label: 'Codici Merce', fmt: (r) => joinField(r, 'product_code') },
+      { label: 'Quantità',     fmt: (r) => r.quantity ?? '' },
+    ]
+
+    const rows = records.map(r => {
+      const obj = {}
+      columns.forEach(c => { obj[c.label] = c.fmt(r) })
+      return obj
+    })
+
+    const ws = XLSX.utils.json_to_sheet(rows, { header: columns.map(c => c.label) })
+
+    ws['!cols'] = columns.map(c => {
+      const maxLen = Math.max(c.label.length, ...records.map(r => String(c.fmt(r) ?? '').length))
+      return { wch: Math.min(maxLen + 2, 60) }
+    })
+
+    const headerStyle = {
+      font: { bold: true, color: { rgb: 'FFFFFF' } },
+      fill: { fgColor: { rgb: '1E3A5F' } },
+      alignment: { horizontal: 'center', vertical: 'center' },
+      border: { bottom: { style: 'thin', color: { rgb: 'CCCCCC' } }, right: { style: 'thin', color: { rgb: 'CCCCCC' } } },
+    }
+    columns.forEach((_, i) => {
+      const cellRef = XLSX.utils.encode_cell({ r: 0, c: i })
+      if (ws[cellRef]) ws[cellRef].s = headerStyle
+    })
+
+    const wb = XLSX.utils.book_new()
+    XLSX.utils.book_append_sheet(wb, ws, 'Posizioni')
+    XLSX.writeFile(wb, `posizioni_${new Date().toISOString().slice(0, 10)}.xlsx`)
+  } catch {
+    showMessageModal('error', 'Errore', 'Errore durante l\'esportazione.')
+  } finally {
+    exportLoading.value = false
+  }
+}
+
 const goToPage = (page) => {
   if (page >= 1 && page <= pagination.value.last_page) {
     fetchPositions(page)
@@ -132,6 +188,7 @@ const openCreateModal = () => {
   formData.value = {
     warehouse_position: '',
     heat: '',
+    quantity: null,
     product_code: '',
     production_order: '',
     product_description: '',
@@ -259,6 +316,7 @@ const openEditModal = (product) => {
     product_description: product.product_description || '',
     notes: product.notes || '',
     heat: product.heat || '',
+    quantity: product.position?.quantity ?? null,
     format: product.format || '',
     started: product.started ?? false,
   }
@@ -302,7 +360,7 @@ const saveAddMerceInPosition = async () => {
     }
     const res = await axios.post('/api/warehouse', payload)
     showAddMerceInPositionModal.value = false
-    addMerceInPositionForm.value = { heat: '', product_code: '', production_order: '', product_description: '', notes: '', format: '', pending: false, pending_code: '' }
+    addMerceInPositionForm.value = { heat: '', quantity: null, product_code: '', production_order: '', product_description: '', notes: '', format: '', pending: false, pending_code: '' }
     showMessageModal('success', 'Successo', res.data.message || 'Merce aggiunta con successo')
     // Ricarica i prodotti della posizione corrente
     const posRes = await axios.get(`/api/warehouse/positions/${selectedPosition.value.id}/products`)
@@ -450,8 +508,7 @@ const updatePositionName = async () => {
   isSaving.value = true
   try {
     const res = await axios.put(`/api/warehouse/positions/${selectedPosition.value.id}`, {
-      warehouse_position: editingPositionName.value,
-      quantity: selectedProducts.value.length
+      warehouse_position: editingPositionName.value
     })
     isEditingPosition.value = false
     closeProductsModal()
@@ -562,6 +619,22 @@ onMounted(async () => {
           <span class="text-sm text-gray-700 font-medium">In Attesa</span>
         </label>
 
+        <button
+          @click="exportExcel"
+          :disabled="exportLoading || pagination.total === 0"
+          class="hidden sm:inline-flex items-center gap-2 px-5 py-2 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-sm font-semibold shadow transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+        >
+          <svg v-if="exportLoading" class="animate-spin h-4 w-4" viewBox="0 0 24 24">
+            <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" fill="none"></circle>
+            <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+          </svg>
+          <svg v-else class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 10v6m0 0l-3-3m3 3l3-3M3 17V7a2 2 0 012-2h6l2 2h6a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2z" />
+          </svg>
+          {{ exportLoading ? 'Esportazione...' : 'Esporta XLSX' }}
+          <span v-if="!exportLoading && pagination.total > 0" class="bg-emerald-900 text-white text-xs rounded-full px-1.5 py-0.5">{{ pagination.total }}</span>
+        </button>
+
         <div class="sm:ml-auto sm:max-w-md w-full">
           <div class="relative">
             <svg class="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -588,11 +661,12 @@ onMounted(async () => {
               <th class="px-4 py-2.5 text-left font-semibold uppercase tracking-wider text-xs border-r border-blue-400/40">Posizione</th>
               <th class="px-4 py-2.5 text-left font-semibold uppercase tracking-wider text-xs border-r border-blue-400/40">Ord. Prod.</th>
               <th class="px-4 py-2.5 text-left font-semibold uppercase tracking-wider text-xs border-r border-blue-400/40">Codici Merce</th>
+              <th class="px-4 py-2.5 text-right font-semibold uppercase tracking-wider text-xs">Quantità</th>
             </tr>
           </thead>
           <tbody class="divide-y divide-gray-100">
             <tr v-if="loading">
-              <td colspan="3" class="px-4 py-10 text-center text-gray-400">
+              <td colspan="4" class="px-4 py-10 text-center text-gray-400">
                 <svg class="animate-spin h-6 w-6 text-copam-blue mx-auto mb-2" fill="none" viewBox="0 0 24 24">
                   <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
                   <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
@@ -617,9 +691,10 @@ onMounted(async () => {
               <td class="px-4 py-2.5 text-gray-600 border-r border-gray-100">
                 <span class="text-xs">{{ (position.warehouses || []).map(w => w.product_code).filter(Boolean).join(' | ') || '&mdash;' }}</span>
               </td>
+              <td class="px-4 py-2.5 text-right tabular-nums text-gray-600">{{ position.quantity ?? '&mdash;' }}</td>
             </tr>
             <tr v-if="!loading && !positions.length">
-              <td colspan="3" class="px-4 py-16 text-center">
+              <td colspan="4" class="px-4 py-16 text-center">
                 <svg class="mx-auto h-12 w-12 text-gray-300 mb-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                   <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4"/>
                 </svg>
@@ -702,6 +777,11 @@ onMounted(async () => {
               </div>
             </div>
 
+            <div>
+              <label class="block text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1">Quantità</label>
+              <input v-model.number="formData.quantity" type="number" min="0" step="1"
+                class="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-copam-blue focus:border-copam-blue"/>
+            </div>
             <div>
               <label class="block text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1">Codice Attesa</label>
               <input v-model="formData.pending_code" type="text" :disabled="!formData.pending"
@@ -920,6 +1000,11 @@ onMounted(async () => {
                   <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8z"/>
                 </svg>
               </div>
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1">Quantità</label>
+              <input v-model.number="formData.quantity" type="number" min="0" step="1"
+                class="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-copam-blue focus:border-copam-blue"/>
             </div>
             <div>
               <label class="block text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1">Posizione *</label>
@@ -1147,6 +1232,11 @@ onMounted(async () => {
                   <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v8z"/>
                 </svg>
               </div>
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1">Quantità</label>
+              <input v-model.number="addMerceInPositionForm.quantity" type="number" min="0" step="1"
+                class="w-full px-3 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-copam-blue focus:border-copam-blue"/>
             </div>
             <div>
               <label class="block text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1">Codice Merce</label>

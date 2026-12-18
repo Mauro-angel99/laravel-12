@@ -15,6 +15,16 @@ const pagination = ref({
   to: 0,
 })
 
+// --- Formattazione "Colata" (da impostazioni generali) ---
+const heatFormatSettings = ref({ heat_search: null, heat_replace: null })
+
+const formatHeat = (value) => {
+  if (!value) return value
+  const { heat_search, heat_replace } = heatFormatSettings.value
+  if (!heat_search) return value
+  return value.replaceAll(heat_search, heat_replace || '')
+}
+
 const searchQuery = ref('')
 
 // --- Modal aggiungi merce ---
@@ -149,7 +159,10 @@ const closeDeleteModal = () => { showDeleteModal.value = false }
 const updateItem = async () => {
   isSaving.value = true
   try {
-    const res = await axios.put(`/api/sheets/${editingItem.value.id}`, editForm.value)
+    const res = await axios.put(`/api/sheets/${editingItem.value.id}`, {
+      ...editForm.value,
+      heat: formatHeat(editForm.value.heat),
+    })
     closeEditModal()
     showMessageModal('success', 'Successo', res.data.message || 'Merce aggiornata con successo.')
     await fetchItems(currentPage.value)
@@ -187,7 +200,10 @@ const closeAddModal = () => {
 const saveItem = async () => {
   isSaving.value = true
   try {
-    const res = await axios.post('/api/sheets', addForm.value)
+    const res = await axios.post('/api/sheets', {
+      ...addForm.value,
+      heat: formatHeat(addForm.value.heat),
+    })
     closeAddModal()
     showMessageModal('success', 'Successo', res.data.message || 'Merce aggiunta con successo.')
     await fetchItems(currentPage.value)
@@ -199,14 +215,26 @@ const saveItem = async () => {
   }
 }
 
-onMounted(() => fetchItems())
+onMounted(async () => {
+  fetchItems()
+  try {
+    const res = await axios.get('/api/file-path-settings')
+    heatFormatSettings.value = {
+      heat_search: res.data?.heat_search ?? null,
+      heat_replace: res.data?.heat_replace ?? null,
+    }
+  } catch (e) {
+    console.error('Errore caricamento impostazioni formattazione', e)
+  }
+})
 
 let heatLookupTimer = null
 const lookupHeat = async (val, form) => {
-  if (!val) return
+  const formatted = formatHeat(val)
+  if (!formatted) return
   isLoadingHeat.value = true
   try {
-    const res = await axios.get('/api/warehouse/heat-lookup', { params: { cddet: val } })
+    const res = await axios.get('/api/warehouse/heat-lookup', { params: { cddet: formatted } })
     if (res.data.cdart != null) form.product_code = res.data.cdart ?? ''
     if (res.data.cdfmt != null) form.format = res.data.cdfmt ?? ''
   } catch { /* fallback silenzioso */ } finally {

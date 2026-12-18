@@ -23,31 +23,9 @@ class WarehouseController extends Controller
         $perPage = 20;
         $offset = ($page - 1) * $perPage;
 
-        $search = $request->input('search');
         $pending = $request->input('pending');
 
-        $query = WarehousePosition::query()
-            ->withCount('warehouses')
-            ->having('warehouses_count', '>', 0);
-
-        // Filtro per stato pending
-        if ($pending !== null) {
-            $pendingBool = (bool) $pending;
-            $query->whereHas('warehouses', function ($wq) use ($pendingBool) {
-                $wq->where('pending', $pendingBool);
-            });
-        }
-
-        // Filtri di ricerca
-        if (!empty($search)) {
-            $query->where(function ($q) use ($search) {
-                $q->where('warehouse_position', 'like', '%' . $search . '%')
-                    ->orWhereHas('warehouses', function ($wq) use ($search) {
-                        $wq->where('product_code', 'like', '%' . $search . '%')
-                            ->orWhere('production_order', 'like', '%' . $search . '%');
-                    });
-            });
-        }
+        $query = $this->filteredPositionsQuery($request);
 
         $total = $query->count();
         $positions = $query->with('warehouses:id,warehouse_position_id,product_code,production_order,started')
@@ -78,6 +56,48 @@ class WarehouseController extends Controller
         ]);
     }
 
+    // API: esporta tutte le posizioni filtrate (senza paginazione) per XLSX
+    public function export(Request $request)
+    {
+        $positions = $this->filteredPositionsQuery($request)
+            ->with('warehouses:id,warehouse_position_id,product_code,production_order,started')
+            ->orderBy('warehouse_position')
+            ->get();
+
+        return response()->json(['data' => $positions]);
+    }
+
+    private function filteredPositionsQuery(Request $request)
+    {
+        $search = $request->input('search');
+        $pending = $request->input('pending');
+
+        $query = WarehousePosition::query()
+            ->withCount('warehouses')
+            ->has('warehouses');
+
+        // Filtro per stato pending
+        if ($pending !== null) {
+            $pendingBool = (bool) $pending;
+            $query->whereHas('warehouses', function ($wq) use ($pendingBool) {
+                $wq->where('pending', $pendingBool);
+            });
+        }
+
+        // Filtri di ricerca
+        if (!empty($search)) {
+            $query->where(function ($q) use ($search) {
+                $q->where('warehouse_position', 'like', '%' . $search . '%')
+                    ->orWhereHas('warehouses', function ($wq) use ($search) {
+                        $wq->where('product_code', 'like', '%' . $search . '%')
+                            ->orWhere('production_order', 'like', '%' . $search . '%');
+                    });
+            });
+        }
+
+        return $query;
+    }
+
     // API: ottieni prodotti di una posizione specifica
     public function getPositionProducts($positionId)
     {
@@ -95,6 +115,7 @@ class WarehouseController extends Controller
         $validated = $request->validate([
             'warehouse_position' => 'nullable|string|max:50',
             'heat' => 'nullable|string|max:100',
+            'quantity' => 'nullable|integer|min:0',
             'product_code' => 'nullable|string|max:50',
             'product_description' => 'nullable|string|max:255',
             'production_order' => 'nullable|string|max:50',
@@ -124,8 +145,13 @@ class WarehouseController extends Controller
 
             // Trova o crea la posizione (atomico dentro la transazione)
             $position = WarehousePosition::firstOrCreate(
-                ['warehouse_position' => $validated['warehouse_position']]
+                ['warehouse_position' => $validated['warehouse_position']],
+                ['quantity' => $validated['quantity'] ?? null]
             );
+
+            if (!$position->wasRecentlyCreated && isset($validated['quantity'])) {
+                $position->addQuantity((int) $validated['quantity']);
+            }
 
             // Crea la merce nella posizione
             $warehouse = Warehouse::create([
@@ -174,6 +200,7 @@ class WarehouseController extends Controller
         $validated = $request->validate([
             'warehouse_position' => 'required|string|max:50',
             'heat' => 'nullable|string|max:100',
+            'quantity' => 'sometimes|nullable|integer|min:0',
             'product_code' => 'nullable|string|max:50',
             'product_description' => 'nullable|string|max:255',
             'production_order' => 'nullable|string|max:50',
@@ -193,6 +220,10 @@ class WarehouseController extends Controller
             $position = WarehousePosition::firstOrCreate(
                 ['warehouse_position' => $validated['warehouse_position']]
             );
+
+            if (array_key_exists('quantity', $validated)) {
+                $position->update(['quantity' => $validated['quantity']]);
+            }
 
             // Aggiorna la merce
             $warehouse->update([
@@ -404,8 +435,7 @@ class WarehouseController extends Controller
             );
 
             if (!$position->wasRecentlyCreated && isset($validated['quantity'])) {
-                $position->increment('quantity', $validated['quantity']);
-                $position->refresh();
+                $position->addQuantity((int) $validated['quantity']);
             }
 
             Log::info('Warehouse position created or found', [
@@ -594,6 +624,9 @@ class WarehouseController extends Controller
                 }
                 if (array_key_exists('quantity', $validated)) {
                     $existingPosition->update(['quantity' => $validated['quantity']]);
+                } elseif ($position->quantity !== null) {
+                    // Posizioni unite: somma le quantità
+                    $existingPosition->addQuantity($position->quantity);
                 }
 
                 $position = $existingPosition;

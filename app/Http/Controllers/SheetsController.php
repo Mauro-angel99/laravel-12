@@ -126,7 +126,7 @@ class SheetsController extends Controller
         );
 
         if (!$position->wasRecentlyCreated && isset($validated['quantity'])) {
-            $position->increment('quantity', $validated['quantity']);
+            $position->addQuantity((int) $validated['quantity']);
         }
 
         $item = Warehouse::create([
